@@ -1,0 +1,45 @@
+# Builds libuamrt
+
+[constants]
+dkp = '/opt/devkitpro'
+bin = dkp / 'devkitA64/bin/aarch64-none-elf-'
+arch = ['-march=armv8-a+crc+crypto', '-mtune=cortex-a57', '-mtp=soft', '-fPIC', '-ftls-model=local-exec']
+defs = ['-D__SWITCH__', '-D_GNU_SOURCE', '-D_DEFAULT_SOURCE',
+	'-isystem', '@DIRNAME@/include',
+	'-isystem', dkp / 'libnx/include', '-I' + dkp / 'portlibs/switch/include']
+cflags = arch + defs + ['-ffunction-sections', '-fdata-sections',
+	'-fno-asynchronous-unwind-tables', '-fno-unwind-tables']
+
+[binaries]
+c = bin + 'gcc'
+cpp = bin + 'g++'
+ar = bin + 'gcc-ar'
+strip = bin + 'strip'
+objcopy = bin + 'objcopy'
+ld = bin + 'ld'
+pkg-config = 'false'
+rust = ['@DIRNAME@/rust/rustc-switch.sh']
+bindgen = 'bindgen'
+
+[properties]
+needs_exe_wrapper = true
+bindgen_clang_arguments = ['--target=aarch64-none-elf',
+	'-isystem', dkp / 'devkitA64/aarch64-none-elf/include',
+	'-isystem', dkp / 'libnx/include',
+	'-isystem', '@DIRNAME@/include',
+	'-D__SWITCH__', '-D_GNU_SOURCE']
+
+[built-in options]
+prefix = dkp / 'portlibs/switch'
+buildtype = 'minsize'
+b_ndebug = 'true'
+c_args = cflags
+cpp_args = cflags
+c_link_args = arch + ['-L' + dkp / 'libnx/lib']
+cpp_link_args = arch + ['-L' + dkp / 'libnx/lib']
+
+[host_machine]
+system = 'horizon'
+cpu_family = 'aarch64'
+cpu = 'cortex-a57'
+endian = 'little'
