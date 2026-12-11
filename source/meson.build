@@ -25,7 +25,7 @@ if runtime
 
 	objcopy = find_program('objcopy')
 	ar = find_program('ar')
-	keep_args = []
+	keep_args = ['--strip-debug']
 	foreach sym : uamrt_api
 		keep_args += '--keep-global-symbol=' + sym
 	endforeach
