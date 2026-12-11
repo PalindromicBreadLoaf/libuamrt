@@ -1,0 +1,57 @@
+# libuamrt
+
+libuamrt is a runtime SPIR-V to DKSH compiler for [deko3d](https://github.com/devkitPro/deko3d) (see [libuamrt2](https://github.com/ouncebrew/uam2) for the general idea). It compiles with Mesa's NAK backend and emits the same shader ABI as devkitPro's [uam](https://github.com/devkitPro/uam).
+
+libuamrt only accepts SPIR-V, so GLSL must be converted before being sent to libuamrt.
+
+The library exports three functions: `uamrt_init`, `uamrt_exit`, and `uamrt_compile_spirv`.
+
+## Usage
+
+```c
+#include <uamrt.h>
+
+uamrt_init();
+
+size_t size;
+char* log;
+void* dksh = uamrt_compile_spirv(words, num_words, UamrtStage_Fragment,
+	"main", NULL, 0, &size, &log);
+if (log) { if (log[0]) puts(log); free(log); }
+if (!dksh) { /* see log for why compilation failed */ }
+
+DkshHeader* hdr = dksh;
+code = pool.allocate(hdr->code_sz, DK_SHADER_CODE_ALIGNMENT);
+memcpy(code.getCpuAddr(), (char*)dksh + hdr->control_sz, hdr->code_sz);
+dk::ShaderMaker{code.getMemBlock(), code.getOffset()}.setControl(dksh).setProgramId(0).initialize(shader);
+free(dksh);
+
+uamrt_exit();
+```
+
+Link with `-luamrt -lstdc++` before `-ldeko3d -lnx`.
+
+## Building
+
+Needs devkitPro with devkitA64, libnx, `meson`, a Rust toolchain with `rust-src`, `bindgen`, and network access (Mesa is fetched one first go).
+
+A uamrt binary can be output to run on your computer that can be used like uam. It's sometimes faster than uam, so it may be worth trying even if you aren't using the runtime capabilities of libuamrt. 
+
+To build uamrt:
+
+```
+meson setup build
+ninja -C build
+build/source/uamrt -s frag -o out.dksh [-r raw.bin] [-a out.asm] shader.spv
+```
+
+Stages are `vert`, `tess_ctrl`, `tess_eval`, `geom`, `frag`, `comp`.
+
+To build libuamrt:
+
+```
+cross/rust/build-std-sysroot.sh
+meson setup build-switch --cross-file cross/switch.cross -Druntime=true
+ninja -C build-switch
+meson install -C build-switch
+```
