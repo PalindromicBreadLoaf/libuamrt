@@ -1,0 +1,12 @@
+diff --git a/src/nouveau/compiler/nak/api.rs b/src/nouveau/compiler/nak/api.rs
+--- a/src/nouveau/compiler/nak/api.rs
++++ b/src/nouveau/compiler/nak/api.rs
+@@ -190,7 +190,7 @@ nir_options(dev: &nv_device_info) -> nir_shader_compiler_options {
+         has_load_global_bounded: dev.sm >= 73,
+         vectorize_vec2_16bit: true,
+ 
+-        max_unroll_iterations: 32,
++        max_unroll_iterations: 64,
+         max_samples: 8,
+         scalarize_ddx: true,
+         ..Default::default()

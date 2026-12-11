@@ -1,0 +1,69 @@
+diff --git a/src/nouveau/compiler/nak/opt_instr_sched_common.rs b/src/nouveau/compiler/nak/opt_instr_sched_common.rs
+--- a/src/nouveau/compiler/nak/opt_instr_sched_common.rs
++++ b/src/nouveau/compiler/nak/opt_instr_sched_common.rs
+@@ -347,6 +347,7 @@
+ #[derive(Default, Clone)]
+ pub struct NodeLabel {
+     pub cycles_to_end: u32,
++    pub cycles_from_start: u32,
+     pub num_uses: u32,
+ 
+     /// The first cycle that the instruction can begin executing
+@@ -363,6 +364,16 @@
+ 
+ pub fn calc_statistics(g: &mut DepGraph) -> Vec<usize> {
+     let mut initial_ready_list = Vec::new();
++    for i in 0..g.nodes.len() {
++        let from_start = g.nodes[i].label.cycles_from_start;
++        for e in 0..g.nodes[i].outgoing_edges.len() {
++            let edge = &g.nodes[i].outgoing_edges[e];
++            let (head_idx, latency) = (edge.head_idx, edge.label.latency);
++            let head = &mut g.nodes[head_idx].label;
++            head.cycles_from_start =
++                max(head.cycles_from_start, from_start + latency);
++        }
++    }
+     for i in (0..g.nodes.len()).rev() {
+         let node = &g.nodes[i];
+         let mut max_delay = 0;
+@@ -407,6 +418,19 @@
+             index: i,
+         }
+     }
++}
++
++impl ReadyInstr {
++    /// Like `new()` but for schedulers that walk the block backwards, where
++    /// the instruction on the longest path back to the top of the block is
++    /// the most urgent one to place.
++    pub fn new_bottom_up<E>(g: &graph::Graph<NodeLabel, E>, i: usize) -> Self {
++        let label = &g.nodes[i].label;
++        ReadyInstr {
++            cycles_to_end: label.cycles_from_start + label.exec_latency,
++            index: i,
++        }
++    }
+ }
+ 
+ #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+diff --git a/src/nouveau/compiler/nak/opt_instr_sched_prepass.rs b/src/nouveau/compiler/nak/opt_instr_sched_prepass.rs
+--- a/src/nouveau/compiler/nak/opt_instr_sched_prepass.rs
++++ b/src/nouveau/compiler/nak/opt_instr_sched_prepass.rs
+@@ -455,7 +455,7 @@
+     ) -> Option<(Vec<usize>, PerRegFile<i32>)> {
+         let mut ready_instrs: BTreeSet<ReadyInstr> = init_ready_list
+             .iter()
+-            .map(|&i| ReadyInstr::new(g, i))
++            .map(|&i| ReadyInstr::new_bottom_up(g, i))
+             .collect();
+         let mut future_ready_instrs = BTreeSet::new();
+ 
+@@ -486,7 +486,7 @@
+                         index,
+                     }) => {
+                         if current_cycle >= *ready_cycle {
+-                            ready_instrs.insert(ReadyInstr::new(g, *index));
++                            ready_instrs.insert(ReadyInstr::new_bottom_up(g, *index));
+                             future_ready_instrs.pop_last();
+                         } else {
+                             break;
