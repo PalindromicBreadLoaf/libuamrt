@@ -1,0 +1,5 @@
+/build*/
+/subprojects/*
+!/subprojects/mesa.wrap
+!/subprojects/packagefiles/
+/cross/rust/sysroot/
