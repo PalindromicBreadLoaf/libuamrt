@@ -282,6 +282,15 @@ bool uam_check_abi(nir_shader* nir, struct uam_log* log)
 		if (var->num_state_slots)
 			continue;
 
+		const struct glsl_type* base = glsl_without_array(var->type);
+		if ((glsl_type_is_image(base) || glsl_type_is_texture(base) || glsl_type_is_sampler(base)) &&
+			(glsl_get_sampler_dim(base) == GLSL_SAMPLER_DIM_SUBPASS || glsl_get_sampler_dim(base) == GLSL_SAMPLER_DIM_SUBPASS_MS))
+		{
+			uam_logf(log, "error: framebuffer fetch ('%s') is not supported\n", var_name(var));
+			ok = false;
+			continue;
+		}
+
 		if (var->data.mode == nir_var_uniform && !is_opaque_uniform(var))
 		{
 			uam_logf(log, "error: uniform '%s' outside of a uniform block is not supported\n", var_name(var));
