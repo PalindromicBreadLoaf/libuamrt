@@ -1,0 +1,9 @@
+prefix=${pcfiledir}/../..
+includedir=${prefix}/include
+libdir=${prefix}/lib
+
+Name: uamrt
+Description: SPIR-V to DKSH runtime shader compiler for deko3d
+Version: @VERSION@
+Libs: -L${libdir} -luamrt -lstdc++
+Cflags: -I${includedir}
