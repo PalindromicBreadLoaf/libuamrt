@@ -1,0 +1,86 @@
+diff --git a/src/nouveau/compiler/nak/sm50.rs b/src/nouveau/compiler/nak/sm50.rs
+--- a/src/nouveau/compiler/nak/sm50.rs
++++ b/src/nouveau/compiler/nak/sm50.rs
+@@ -2169,7 +2169,7 @@ impl SM50Op for OpTex {
+     fn encode(&self, e: &mut SM50Encoder<'_>) {
+         match self.tex {
+             TexRef::Bound(idx) => {
+-                e.set_opcode(0x0380);
++                e.set_opcode(0xc038);
+                 e.set_field(36..49, idx);
+                 e.set_bit(54, self.offset_mode == TexOffsetMode::AddOffI);
+                 e.set_tex_lod_mode(55..57, self.lod_mode);
+diff --git a/src/nouveau/compiler/nak_nir_lower_tex.c b/src/nouveau/compiler/nak_nir_lower_tex.c
+--- a/src/nouveau/compiler/nak_nir_lower_tex.c
++++ b/src/nouveau/compiler/nak_nir_lower_tex.c
+@@ -42,16 +42,51 @@ tex_handle_as_cbuf(nir_def *tex_h, uint32_t *cbuf_out)
+    return true;
+ }
+ 
++/* Before Volta, bound textures index the 32-bit handles in the constant
++ * buffer selected by SetBindlessTexture, which we assume to be c0.
++ */
++static bool
++tex_handle_as_bound(nir_def *tex_h, uint32_t *index_out)
++{
++   uint32_t cbuf;
++   if (!tex_handle_as_cbuf(tex_h, &cbuf))
++      return false;
++
++   if ((cbuf >> 16) != 0 || (cbuf & 3) != 0)
++      return false;
++
++   nir_intrinsic_instr *intrin = nir_def_as_intrinsic(tex_h);
++   if (intrin->def.bit_size != 32 || intrin->def.num_components != 1)
++      return false;
++
++   *index_out = (cbuf & 0xffff) / 4;
++   return *index_out < (1 << 13);
++}
++
++static enum nak_nir_tex_ref_type
++tex_ref_type(const struct nak_compiler *nak, nir_def **tex_h,
++             uint32_t *texture_index)
++{
++   if (has_cbuf_tex(nak) && tex_handle_as_cbuf(*tex_h, texture_index)) {
++      *tex_h = NULL;
++      return NAK_NIR_TEX_REF_TYPE_CBUF;
++   }
++
++   if (nak->sm < 70 && tex_handle_as_bound(*tex_h, texture_index)) {
++      *tex_h = NULL;
++      return NAK_NIR_TEX_REF_TYPE_BOUND;
++   }
++
++   return NAK_NIR_TEX_REF_TYPE_BINDLESS;
++}
++
+ static nir_def *
+ build_txq(nir_builder *b, nir_texop op, nir_def *img_h, nir_def *lod_idx,
+           bool can_speculate, const struct nak_compiler *nak)
+ {
+    uint32_t texture_index = 0;
+-   enum nak_nir_tex_ref_type ref_type = NAK_NIR_TEX_REF_TYPE_BINDLESS;
+-   if (has_cbuf_tex(nak) && tex_handle_as_cbuf(img_h, &texture_index)) {
+-      ref_type = NAK_NIR_TEX_REF_TYPE_CBUF;
+-      img_h = NULL;
+-   }
++   enum nak_nir_tex_ref_type ref_type =
++      tex_ref_type(nak, &img_h, &texture_index);
+ 
+    nir_tex_instr *txq = nir_tex_instr_create(b->shader, 1);
+    txq->op = op,
+@@ -224,11 +259,8 @@ lower_tex(nir_builder *b, nir_tex_instr *tex, const struct nak_compiler *nak)
+                          nir_iand_imm(b, samp_h, 0xfff00000));
+    }
+ 
+-   enum nak_nir_tex_ref_type ref_type = NAK_NIR_TEX_REF_TYPE_BINDLESS;
+-   if (has_cbuf_tex(nak) && tex_handle_as_cbuf(tex_h, &tex->texture_index)) {
+-      ref_type = NAK_NIR_TEX_REF_TYPE_CBUF;
+-      tex_h = NULL;
+-   }
++   enum nak_nir_tex_ref_type ref_type =
++      tex_ref_type(nak, &tex_h, &tex->texture_index);
+ 
+    /* Array index is treated separately, so pull it off if we have one. */
+    nir_def *arr_idx = NULL;
