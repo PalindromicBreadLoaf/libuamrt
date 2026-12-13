@@ -1,0 +1,13 @@
+{
+    "title": "libuamrt",
+    "author": "PalindromicBreadLoaf, fincs, and Mesa3D",
+    "version": "0.1.0",
+    "description": "Runtime SPIR-V to DKSH shader compiler for deko3d-ex.",
+    "details": "libuamrt is an efficient, on-console compiler for DKSH. It takes in exclusively SPIR-V, and uses Mesa's NAK to compile it at runtime into DKSH. This allows for a non-hacky way to get on-the-fly shaders for apps utilising deko3d.",
+    "license": "ISC and MIT",
+    "changelog": "0.1.0: Initial release.",
+    "date": "13/12/2026 15:50",
+    "dependencies": {},
+    "requiredDeletion": ["sdmc:/lib/uamrt.dnro"],
+    "userDeletion": []
+}
