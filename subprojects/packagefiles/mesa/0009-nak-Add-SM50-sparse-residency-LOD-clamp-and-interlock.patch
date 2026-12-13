@@ -1,0 +1,231 @@
+diff --git a/src/nouveau/compiler/nak/sm50.rs b/src/nouveau/compiler/nak/sm50.rs
+--- a/src/nouveau/compiler/nak/sm50.rs
++++ b/src/nouveau/compiler/nak/sm50.rs
+@@ -107,6 +107,7 @@
+             | Op::Exit(_)
+             | Op::Bar(_)
+             | Op::Kill(_)
++            | Op::Interlock(_)
+             | Op::OutFinal(_) => 13,
+             _ => 1,
+         }
+@@ -2118,6 +2119,20 @@
+         );
+     }
+ 
++    fn set_residency_dst(&mut self, dst: &Dst) {
++        if !dst.is_none() {
++            self.set_pred_dst(51..54, dst);
++        }
++    }
++
++    fn set_image_residency_dst(&mut self, dst: &Dst) {
++        if !dst.is_none() {
++            let reg = *dst.as_reg().unwrap();
++            assert!(reg.file() == RegFile::Pred);
++            self.set_field(30..33, reg.base_idx() ^ 7);
++        }
++    }
++
+     fn set_tex_lod_mode(&mut self, range: Range<usize>, lod_mode: TexLodMode) {
+         assert!(range.len() == 2);
+         self.set_field(
+@@ -2167,12 +2182,19 @@
+     }
+ 
+     fn encode(&self, e: &mut SM50Encoder<'_>) {
++        let (lod_mode, lod_clamp) = match self.lod_mode {
++            TexLodMode::Clamp => (TexLodMode::Auto, true),
++            TexLodMode::BiasClamp => (TexLodMode::Bias, true),
++            mode => (mode, false),
++        };
++
+         match self.tex {
+             TexRef::Bound(idx) => {
+                 e.set_opcode(0xc038);
+                 e.set_field(36..49, idx);
+                 e.set_bit(54, self.offset_mode == TexOffsetMode::AddOffI);
+-                e.set_tex_lod_mode(55..57, self.lod_mode);
++                e.set_tex_lod_mode(55..57, lod_mode);
++                e.set_bit(58, lod_clamp);
+             }
+             TexRef::CBuf { .. } => {
+                 panic!("SM50 doesn't have CBuf textures");
+@@ -2180,13 +2202,14 @@
+             TexRef::Bindless => {
+                 e.set_opcode(0xdeb8);
+                 e.set_bit(36, self.offset_mode == TexOffsetMode::AddOffI);
+-                e.set_tex_lod_mode(37..39, self.lod_mode);
++                e.set_tex_lod_mode(37..39, lod_mode);
++                e.set_bit(40, lod_clamp);
+             }
+         }
+ 
+         e.set_dst(&self.dsts[0]);
+         assert!(self.dsts[1].is_none());
+-        assert!(self.fault.is_none());
++        e.set_residency_dst(&self.fault);
+         e.set_reg_src(8..16, &self.srcs[0]);
+         e.set_reg_src(20..28, &self.srcs[1]);
+ 
+@@ -2219,7 +2242,7 @@
+ 
+         e.set_dst(&self.dsts[0]);
+         assert!(self.dsts[1].is_none());
+-        assert!(self.fault.is_none());
++        e.set_residency_dst(&self.fault);
+         e.set_reg_src(8..16, &self.srcs[0]);
+         e.set_reg_src(20..28, &self.srcs[1]);
+ 
+@@ -2267,7 +2290,7 @@
+ 
+         e.set_dst(&self.dsts[0]);
+         assert!(self.dsts[1].is_none());
+-        assert!(self.fault.is_none());
++        e.set_residency_dst(&self.fault);
+         e.set_reg_src(8..16, &self.srcs[0]);
+         e.set_reg_src(20..28, &self.srcs[1]);
+ 
+@@ -2331,7 +2354,7 @@
+ 
+         e.set_dst(&self.dsts[0]);
+         assert!(self.dsts[1].is_none());
+-        assert!(self.fault.is_none());
++        e.set_residency_dst(&self.fault);
+         e.set_reg_src(8..16, &self.srcs[0]);
+         e.set_reg_src(20..28, &self.srcs[1]);
+ 
+@@ -2489,6 +2512,7 @@
+         e.set_ld_cache_op(24..26, cache_op);
+ 
+         e.set_dst(&self.dst);
++        e.set_image_residency_dst(&self.fault);
+ 
+         e.set_reg_src(8..16, &self.coord);
+         e.set_reg_src(39..47, &self.handle);
+@@ -3164,6 +3188,16 @@
+     }
+ }
+ 
++impl SM50Op for OpInterlock {
++    fn legalize(&mut self, _b: &mut LegalizeBuilder) {}
++
++    fn encode(&self, e: &mut SM50Encoder<'_>) {
++        e.set_opcode(0xe260);
++        e.set_field(20..40, if self.end { 0xffffe_u32 } else { 0xfffff_u32 });
++        e.set_bit(6, true);
++    }
++}
++
+ impl SM50Op for OpKill {
+     fn legalize(&mut self, _b: &mut LegalizeBuilder) {
+         // Nothing to do
+@@ -3354,6 +3388,7 @@
+             Op::SuLd($x) => $y,
+             Op::SuAtom($x) => $y,
+             Op::Kill($x) => $y,
++            Op::Interlock($x) => $y,
+             Op::CS2R($x) => $y,
+             Op::Nop($x) => $y,
+             Op::PixLd($x) => $y,
+diff --git a/src/nouveau/compiler/nak/ir.rs b/src/nouveau/compiler/nak/ir.rs
+--- a/src/nouveau/compiler/nak/ir.rs
++++ b/src/nouveau/compiler/nak/ir.rs
+@@ -7462,6 +7462,19 @@
+ 
+ #[repr(C)]
+ #[derive(SrcsAsSlice, DstsAsSlice)]
++pub struct OpInterlock {
++    pub end: bool,
++}
++
++impl DisplayOp for OpInterlock {
++    fn fmt_op(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
++        write!(f, "interlock.{}", if self.end { "end" } else { "begin" })
++    }
++}
++impl_display_for_op!(OpInterlock);
++
++#[repr(C)]
++#[derive(SrcsAsSlice, DstsAsSlice)]
+ pub struct OpKill {}
+ 
+ impl DisplayOp for OpKill {
+@@ -8194,6 +8207,7 @@
+     Isbewr(Box<OpIsbewr>),
+     ViLd(Box<OpViLd>),
+     Kill(Box<OpKill>),
++    Interlock(Box<OpInterlock>),
+     Nop(OpNop),
+     PixLd(Box<OpPixLd>),
+     S2R(Box<OpS2R>),
+@@ -8382,6 +8396,7 @@
+             | Op::Isbewr(_)
+             | Op::ViLd(_)
+             | Op::Kill(_)
++            | Op::Interlock(_)
+             | Op::PixLd(_)
+             | Op::S2R(_)
+             | Op::Match(_)
+@@ -8568,6 +8583,7 @@
+             | Op::Isbewr(_)
+             | Op::ViLd(_)
+             | Op::Kill(_)
++            | Op::Interlock(_)
+             | Op::PixLd(_)
+             | Op::S2R(_)
+             | Op::Match(_)
+@@ -8946,6 +8962,7 @@
+             | Op::CCtl(_)
+             | Op::MemBar(_)
+             | Op::Kill(_)
++            | Op::Interlock(_)
+             | Op::Nop(_)
+             | Op::BSync(_)
+             | Op::Bra(_)
+@@ -9106,6 +9123,7 @@
+             | Op::Isbewr(_)
+             | Op::ViLd(_)
+             | Op::Kill(_)
++            | Op::Interlock(_)
+             | Op::Nop(_)
+             | Op::PixLd(_)
+             | Op::S2R(_)
+diff --git a/src/nouveau/compiler/nak/from_nir.rs b/src/nouveau/compiler/nak/from_nir.rs
+--- a/src/nouveau/compiler/nak/from_nir.rs
++++ b/src/nouveau/compiler/nak/from_nir.rs
+@@ -3037,6 +3037,15 @@
+ 
+                 b.push_op(OpRegOut { srcs: srcs });
+             }
++            nir_intrinsic_begin_invocation_interlock => {
++                b.push_op(OpInterlock { end: false });
++                let crs_depth = u32::try_from(self.crs.len()).unwrap() + 2;
++                self.info.max_crs_depth =
++                    max(self.info.max_crs_depth, crs_depth);
++            }
++            nir_intrinsic_end_invocation_interlock => {
++                b.push_op(OpInterlock { end: true });
++            }
+             nir_intrinsic_demote => {
+                 if let ShaderStageInfo::Fragment(info) = &mut self.info.stage {
+                     info.uses_kill = true;
+diff --git a/src/nouveau/compiler/nak/opt_instr_sched_common.rs b/src/nouveau/compiler/nak/opt_instr_sched_common.rs
+--- a/src/nouveau/compiler/nak/opt_instr_sched_common.rs
++++ b/src/nouveau/compiler/nak/opt_instr_sched_common.rs
+@@ -216,6 +216,7 @@
+         | Op::Isbewr(_)
+         | Op::ViLd(_)
+         | Op::Kill(_)
++        | Op::Interlock(_)
+         | Op::S2R(_)
+         | Op::Nanosleep(_) => SideEffect::Barrier,
+         Op::PixLd(_) | Op::Vote(_) | Op::Match(_) => SideEffect::None,
+@@ -334,6 +335,7 @@
+         | Op::Isbewr(_)
+         | Op::ViLd(_)
+         | Op::Kill(_)
++        | Op::Interlock(_)
+         | Op::PixLd(_)
+         | Op::S2R(_)
+         | Op::Match(_) => 16,
