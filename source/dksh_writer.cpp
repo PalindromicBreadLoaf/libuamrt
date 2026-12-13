@@ -61,6 +61,18 @@ namespace
 		return insns;
 	}
 
+	constexpr uint32_t SphGsPassthroughBit = 1u << 24;
+	constexpr uint32_t SphStreamOutMask = 0xFu << 28;
+	constexpr unsigned SphThreadsWord = 2;
+	constexpr unsigned SphTopologyWord = 3;
+	constexpr unsigned SphMaxVerticesWord = 4;
+	constexpr uint32_t SphPointList = 1;
+	constexpr unsigned SphImapFirstBit = 5*32;
+	constexpr unsigned SphOmapInterlockWord = 19;
+	constexpr uint32_t SphOmapInterlockBit = 1u << 2;
+	constexpr uint32_t SphDoesLoadOrStoreBit = 1u << 26;
+	constexpr uint32_t SphDoesGlobalStoreBit = 1u << 16;
+
 	constexpr unsigned SphImapPositionWWord = 5;
 	constexpr uint32_t SphImapPositionWBit = 1u << 31;
 	constexpr unsigned SphOmapTargetsWord = 18;
@@ -157,8 +169,33 @@ void* uam_build_dksh(const uam_program* prog, size_t* out_size)
 		dkph.frag.post_depth_coverage   = prog->fs.post_depth_coverage;
 		dkph.frag.persample_invocation = prog->fs.uses_sample_shading;
 		dkph.frag.param_65b             = prog->fs.writes_depth ? 0x11 : 0x00;
-		dkph.frag.param_489             = 0;
+		dkph.frag.param_489             = prog->fs.interlock_mode;
 		dkph.frag.param_d8              = !prog->fs.writes_depth && NumColorTargets(sph) >= 3 ? 0x20806080 : 0x087F6080;
+
+		if (prog->fs.interlock_mode)
+		{
+			sph[0] |= SphDoesLoadOrStoreBit | SphDoesGlobalStoreBit;
+			sph[SphOmapInterlockWord] |= SphOmapInterlockBit;
+		}
+	}
+
+	if (prog->gs.viewport_relative)
+		dkph.geom.flag_47c = true;
+
+	if (prog->gs.passthrough)
+	{
+		sph[0] = (sph[0] | SphGsPassthroughBit) &~ SphStreamOutMask;
+		sph[SphThreadsWord] = (sph[SphThreadsWord] & 0x00FFFFFF) | (1u << 24);
+		sph[SphTopologyWord] = (sph[SphTopologyWord] & 0x00FFFFFF) | (SphPointList << 24);
+		sph[SphMaxVerticesWord] = (sph[SphMaxVerticesWord] &~ 0xFFFu) | 1;
+
+		dkph.geom.has_table_490 = true;
+		for (unsigned i = 0; i < 8; i ++)
+			dkph.geom.table_490[i] = ~prog->gs.passed[i] &~ prog->gs.written[i];
+
+		for (unsigned i = 0; i < 8*32; i ++)
+			if (prog->gs.passed[i/32] & (1u << (i%32)))
+				sph[(SphImapFirstBit + i)/32] |= 1u << ((SphImapFirstBit + i)%32);
 	}
 
 	std::vector<uint8_t> code;
@@ -172,6 +209,18 @@ void* uam_build_dksh(const uam_program* prog, size_t* out_size)
 	if (prog->data_size)
 	{
 		Append(code, prog->data, prog->data_size);
+		Pad256(code);
+	}
+
+	if (prog->xfb.present)
+	{
+		DkshXfbInfo xfb;
+		memcpy(xfb.stream, prog->xfb.stream, sizeof(xfb.stream));
+		memcpy(xfb.count, prog->xfb.count, sizeof(xfb.count));
+		memcpy(xfb.stride, prog->xfb.stride, sizeof(xfb.stride));
+		memcpy(xfb.varyings, prog->xfb.varyings, sizeof(xfb.varyings));
+		dkph.xfb_off = code.size();
+		Append(code, &xfb, sizeof(xfb));
 		Pad256(code);
 	}
 

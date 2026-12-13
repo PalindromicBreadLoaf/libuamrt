@@ -25,6 +25,14 @@ enum
 	DkshProgramType_Compute  = 5,
 };
 
+struct DkshXfbInfo
+{
+	uint32_t stream[4];
+	uint32_t count[4];
+	uint32_t stride[4];
+	uint8_t varyings[4][128];
+};
+
 struct DkshProgramHeader
 {
 	uint32_t type;
@@ -72,7 +80,7 @@ struct DkshProgramHeader
 			uint32_t num_barriers;
 		} comp;
 	};
-	uint32_t reserved;
+	uint32_t xfb_off; // offset of DkshXfbInfo within the code section
 };
 
 static_assert(sizeof(DkshProgramHeader)==64, "Wrong size for DkshProgramHeader");

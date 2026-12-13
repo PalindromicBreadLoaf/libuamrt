@@ -87,8 +87,19 @@ static nir_def* deref_binding(nir_builder* b, nir_deref_instr* deref)
 	return nir_iadd(b, base, elem);
 }
 
+static nir_deref_instr* cast_root(nir_deref_instr* deref)
+{
+	while (deref->deref_type != nir_deref_type_var && deref->deref_type != nir_deref_type_cast)
+		deref = nir_deref_instr_parent(deref);
+	return deref->deref_type == nir_deref_type_cast ? deref : NULL;
+}
+
 static nir_def* load_handle(nir_builder* b, nir_deref_instr* deref, bool image)
 {
+	nir_deref_instr* cast = cast_root(deref);
+	if (cast)
+		return nir_u2u32(b, cast->parent.ssa);
+
 	nir_def* binding = deref_binding(b, deref);
 	unsigned base = res_base(b) + (image ? UAM_IMAGE_HANDLE_OFFSET(0) : UAM_TEXTURE_HANDLE_OFFSET(0));
 	return ldc(b, 1, 32, UAM_DRIVER_CBUF, nir_iadd_imm(b, nir_imul_imm(b, binding, 4), base));
@@ -98,10 +109,12 @@ static bool lower_tex(nir_builder* b, nir_tex_instr* tex, struct abi_state* stat
 {
 	nir_deref_instr* texture = nir_steal_tex_deref(tex, nir_tex_src_texture_deref);
 	nir_deref_instr* sampler = nir_steal_tex_deref(tex, nir_tex_src_sampler_deref);
-	if (texture && sampler && nir_deref_instr_get_variable(texture) != nir_deref_instr_get_variable(sampler))
+	bool separate = false;
+	if (texture && sampler)
 	{
-		abi_error(state, "separate texture and sampler objects are not supported");
-		return false;
+		nir_deref_instr* cast = cast_root(texture);
+		separate = cast ? !cast_root(sampler) || cast->parent.ssa != cast_root(sampler)->parent.ssa
+			: nir_deref_instr_get_variable(texture) != nir_deref_instr_get_variable(sampler);
 	}
 	if (!texture)
 		texture = sampler;
@@ -109,8 +122,24 @@ static bool lower_tex(nir_builder* b, nir_tex_instr* tex, struct abi_state* stat
 		return false;
 
 	b->cursor = nir_before_instr(&tex->instr);
-	nir_tex_instr_add_src(tex, nir_tex_src_texture_handle, load_handle(b, texture, false));
+	nir_def* handle = load_handle(b, texture, false);
+	if (separate)
+		handle = nir_ior(b, handle, load_handle(b, sampler, false));
+	nir_tex_instr_add_src(tex, nir_tex_src_texture_handle, handle);
 	return true;
+}
+
+static nir_def* load_sample_position(nir_builder* b, nir_def* sample_id)
+{
+	nir_def* coord = nir_load_frag_coord(b);
+	nir_def* x = nir_f2u32(b, nir_channel(b, coord, 0));
+	nir_def* y = nir_f2u32(b, nir_channel(b, coord, 1));
+	nir_def* offset = nir_ior(b,
+		nir_ior(b, nir_ishl_imm(b, nir_iand_imm(b, y, 3), 6), nir_ishl_imm(b, nir_iand_imm(b, x, 1), 5)),
+		nir_ishl_imm(b, nir_iand_imm(b, sample_id, 7), 2));
+	nir_def* entry = ldc(b, 1, 32, UAM_DRIVER_CBUF, nir_iadd_imm(b, offset, UAM_GFX_SAMPLE_LOCATIONS_OFFSET));
+	nir_def* pos = nir_vec2(b, nir_iand_imm(b, nir_ushr_imm(b, entry, 12), 0xF), nir_ushr_imm(b, entry, 28));
+	return nir_fmul_imm(b, nir_u2f32(b, pos), 1.0 / 16.0);
 }
 
 static bool lower_intrinsic(nir_builder* b, nir_intrinsic_instr* intr, struct abi_state* state)
@@ -162,10 +191,35 @@ static bool lower_intrinsic(nir_builder* b, nir_intrinsic_instr* intr, struct ab
 
 		case nir_intrinsic_load_sample_pos:
 		case nir_intrinsic_load_sample_pos_or_center:
-		case nir_intrinsic_load_barycentric_at_sample:
+		{
+			nir_def* pos = intr->intrinsic == nir_intrinsic_load_sample_pos_or_center && !b->shader->info.fs.uses_sample_shading
+				? nir_imm_vec2(b, 0.5f, 0.5f)
+				: load_sample_position(b, nir_load_sample_id(b));
+			nir_def_replace(&intr->def, pos);
+			return true;
+		}
+
 		case nir_intrinsic_interp_deref_at_sample:
-			abi_error(state, "sample positions are not supported");
-			return false;
+		{
+			nir_def* offset = nir_fadd_imm(b, load_sample_position(b, intr->src[1].ssa), -0.5);
+			nir_def* val = nir_interp_deref_at_offset(b, intr->def.num_components, intr->def.bit_size,
+				intr->src[0].ssa, offset);
+			nir_def_replace(&intr->def, val);
+			return true;
+		}
+
+		case nir_intrinsic_emit_vertex:
+		case nir_intrinsic_end_primitive:
+		{
+			// Passthrough shaders only have the placeholder
+			bool passthrough = false;
+			nir_foreach_shader_in_variable(var, b->shader)
+				passthrough |= var->data.passthrough;
+			if (!passthrough)
+				return false;
+			nir_instr_remove(&intr->instr);
+			return true;
+		}
 
 		case nir_intrinsic_load_constant:
 		{
@@ -187,7 +241,14 @@ static bool lower_intrinsic(nir_builder* b, nir_intrinsic_instr* intr, struct ab
 		case nir_intrinsic_image_deref_samples:
 		{
 			nir_deref_instr* deref = nir_src_as_deref(intr->src[0]);
-			nir_rewrite_image_intrinsic(intr, load_handle(b, deref, true), nir_image_intrinsic_type_bindless);
+			nir_def* handle = load_handle(b, deref, true);
+			if (cast_root(deref))
+			{
+				nir_intrinsic_set_image_dim(intr, glsl_get_sampler_dim(deref->type));
+				nir_intrinsic_set_image_array(intr, glsl_sampler_type_is_array(deref->type));
+				nir_src_rewrite(&intr->src[0], handle);
+			}
+			nir_rewrite_image_intrinsic(intr, handle, nir_image_intrinsic_type_bindless);
 			return true;
 		}
 
@@ -328,6 +389,15 @@ bool uam_check_abi(nir_shader* nir, struct uam_log* log)
 		ok = false;
 		break;
 	}
+
+	if (nir->info.stage == MESA_SHADER_FRAGMENT)
+		nir_foreach_shader_out_variable(var, nir)
+			if (var->data.location == FRAG_RESULT_STENCIL)
+			{
+				uam_logf(log, "error: stencil export is not supported\n");
+				ok = false;
+				break;
+			}
 
 	if (nir->info.stage == MESA_SHADER_FRAGMENT && nir->info.fs.pixel_center_integer)
 	{

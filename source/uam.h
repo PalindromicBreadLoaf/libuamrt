@@ -42,6 +42,23 @@ struct uam_program
 	uint32_t shared_mem_size;
 	struct
 	{
+		bool present;
+		uint32_t stream[4];
+		uint32_t count[4];
+		uint32_t stride[4];
+		uint8_t varyings[4][128];
+	} xfb;
+	// Attribute masks
+	struct
+	{
+		bool passthrough;
+		bool viewport_relative;
+		uint32_t passed[8];
+		uint32_t written[8];
+	} gs;
+	struct
+	{
+		uint16_t interlock_mode; // DKSH param_489, zero without interlock
 		bool writes_depth;
 		bool early_fragment_tests;
 		bool post_depth_coverage;
@@ -75,6 +92,8 @@ void uam_exit(void);
 bool uam_check_abi(struct nir_shader* nir, struct uam_log* log);
 bool uam_lower_descriptors(struct nir_shader* nir);
 bool uam_lower_abi(struct nir_shader* nir, struct uam_log* log);
+
+bool uam_link_interlock(struct uam_program* prog);
 
 bool uam_compile_spirv(const uint32_t* words, size_t num_words, enum uam_stage stage,
 	const char* entrypoint, const struct uam_spec_const* spec, unsigned num_spec, bool dump_asm,

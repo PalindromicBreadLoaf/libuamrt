@@ -2,6 +2,7 @@ uam_sources = files(
 	'compile.c',
 	'dksh_writer.cpp',
 	'gm20b.c',
+	'interlock.c',
 	'log.c',
 	'lower_abi.c',
 )
