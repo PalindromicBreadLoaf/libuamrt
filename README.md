@@ -1,6 +1,8 @@
 # libuamrt
 
-libuamrt is a runtime SPIR-V to DKSH compiler for [deko3d](https://github.com/devkitPro/deko3d) (see [libuamrt2](https://github.com/ouncebrew/uam2) for the general idea). It compiles with Mesa's NAK backend and emits the same shader ABI as devkitPro's [uam](https://github.com/devkitPro/uam).
+libuamrt is a runtime SPIR-V to DKSH compiler for [deko3d-ex](https://github.com/PalindromicBreadLoaf/deko3d-ex) (see [libuamrt2](https://github.com/ouncebrew/uam2) for the general idea). It compiles with Mesa's NAK backend and emits the same shader ABI as devkitPro's [uam](https://github.com/PalindromicBreadLoaf/uam-ex).
+
+If you wish to use libuamrt on regular deko3d, please use commit 4f9e0e80c4352a2e09a0998245ccf13c9f27069e.
 
 libuamrt only accepts SPIR-V, so GLSL must be converted before being sent to libuamrt.
 
@@ -31,11 +33,15 @@ uamrt_exit();
 
 Link with `-luamrt -lstdc++` before `-ldeko3d -lnx`.
 
+## Dynamic linking
+
+libuamrt can (and should!) be loaded at runtime with [libnx-dlink](https://github.com/PalindromicBreadLoaf/libnx-dlink). The standard location for dnro's is `sdmc:/lib/`, so it is recommended to keep that as the place your app looks for `uamrt.dnro`. Instead of linking as `-luamrt`, compile the three source files that `meson install` puts in $DEVKITPRO/portlibs/switch/lib/dnro-host/ into your app and link `-ldlink -lstdc++` before `-lnx`. The first one loads the module (or call `uamrt_dnro_load(dir)` yourself to load it in) (see `uamrt_dnro.h` for more information). Usage besides that is the same as statically linking said module.
+
 ## Building
 
-Needs devkitPro with devkitA64, libnx, `meson`, a Rust toolchain with `rust-src`, `bindgen`, and network access (Mesa is fetched one first go).
+Needs devkitPro with devkitA64, libnx, `meson`, a Rust toolchain with `rust-src`, `bindgen`, and network access (Mesa is fetched on first go).
 
-A uamrt binary can be output to run on your computer that can be used like uam. It's sometimes faster than uam, so it may be worth trying even if you aren't using the runtime capabilities of libuamrt. 
+A uamrt binary can be output to run on your computer that can be used like uam. It sometimes produces faster shaders than uam does, so it may be worth trying even if you aren't using the runtime capabilities of libuamrt. 
 
 To build uamrt:
 
@@ -54,4 +60,13 @@ cross/rust/build-std-sysroot.sh
 meson setup build-switch --cross-file cross/switch.cross -Druntime=true
 ninja -C build-switch
 meson install -C build-switch
+```
+
+To build the module (`dlink_dir` is a libnx-dlink checkout):
+
+```
+cross/rust/build-std-sysroot.sh
+meson setup build-dnro --cross-file cross/switch-dnro.cross -Druntime=true -Ddnro=true -Ddlink_dir=/path/to/libnx-dlink
+ninja -C build-dnro
+meson install -C build-dnro
 ```

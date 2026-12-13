@@ -1,0 +1,8 @@
+{
+  global:
+    uamrt_init;
+    uamrt_exit;
+    uamrt_compile_spirv;
+  local:
+    *;
+};

@@ -35,17 +35,35 @@ if runtime
 		input: uamrt_obj,
 		output: 'libuamrt.a',
 		command: [find_program('package_runtime.sh'), objcopy, ar, '@INPUT@', '@OUTPUT@', keep_args],
-		install: true,
+		install: not get_option('dnro'),
 		install_dir: get_option('libdir'),
 	)
 	install_headers('../include/uamrt.h')
 
-	configure_file(
-		input: 'uamrt.pc.in',
-		output: 'uamrt.pc',
-		configuration: { 'VERSION': meson.project_version() },
-		install_dir: get_option('libdir') / 'pkgconfig',
-	)
+	if get_option('dnro')
+		dlink_dir = get_option('dlink_dir')
+		if dlink_dir == ''
+			error('-Ddnro=true needs -Ddlink_dir=<libnx-dlink checkout>')
+		endif
+		host_dir = get_option('libdir') / 'dnro-host'
+		custom_target('uamrt.dnro',
+			input: uamrt_obj,
+			output: ['uamrt.dnro', 'uamrt_dnro_imports.c'],
+			command: [find_program('../dnro/build-dnro.sh'), '@INPUT@', '@OUTDIR@', dlink_dir],
+			build_by_default: true,
+			install: true,
+			install_dir: [get_option('libdir'), host_dir],
+		)
+		install_data('../dnro/uamrt_dnro_stubs.c', '../dnro/uamrt_dnro_host.c', install_dir: host_dir)
+		install_headers('../dnro/uamrt_dnro.h')
+	else
+		configure_file(
+			input: 'uamrt.pc.in',
+			output: 'uamrt.pc',
+			configuration: { 'VERSION': meson.project_version() },
+			install_dir: get_option('libdir') / 'pkgconfig',
+		)
+	endif
 else
 	uamrt = executable('uamrt',
 		uam_sources + files('main.cpp'),

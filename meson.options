@@ -1,2 +1,6 @@
 option('runtime', type: 'boolean', value: false,
 	description: 'Build libuamrt')
+option('dnro', type: 'boolean', value: false,
+	description: 'Build uamrt.dnro')
+option('dlink_dir', type: 'string', value: '',
+	description: 'libnx-dlink checkout needed to build with -Ddnro=true')
