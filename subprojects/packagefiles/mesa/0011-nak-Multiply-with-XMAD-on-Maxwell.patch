@@ -1,0 +1,175 @@
+--- a/src/nouveau/compiler/nak/builder.rs
++++ b/src/nouveau/compiler/nak/builder.rs
+@@ -470,6 +470,33 @@
+                 srcs: [x, y, 0.into()],
+                 signed: false,
+             });
++        } else if self.sm() >= 50 {
++            let lo = self.alloc_ssa(RegFile::GPR);
++            self.push_op(OpXMad {
++                dst: lo.into(),
++                srcs: [x.clone(), y.clone(), 0.into()],
++                high: [false; 2],
++                psl: false,
++                mrg: false,
++                cbcc: false,
++            });
++            let mid = self.alloc_ssa(RegFile::GPR);
++            self.push_op(OpXMad {
++                dst: mid.into(),
++                srcs: [x.clone(), y, 0.into()],
++                high: [false, true],
++                psl: false,
++                mrg: true,
++                cbcc: false,
++            });
++            self.push_op(OpXMad {
++                dst: dst.into(),
++                srcs: [x, mid.into(), lo.into()],
++                high: [true, true],
++                psl: true,
++                mrg: false,
++                cbcc: true,
++            });
+         } else {
+             self.push_op(OpIMul {
+                 dst: dst.into(),
+--- a/src/nouveau/compiler/nak/ir.rs
++++ b/src/nouveau/compiler/nak/ir.rs
+@@ -4054,6 +4054,46 @@
+     }
+ }
+ 
++#[repr(C)]
++#[derive(SrcsAsSlice, DstsAsSlice)]
++pub struct OpXMad {
++    #[dst_type(GPR)]
++    pub dst: Dst,
++
++    #[src_type(ALU)]
++    pub srcs: [Src; 3],
++
++    pub high: [bool; 2],
++    pub psl: bool,
++    pub mrg: bool,
++    pub cbcc: bool,
++}
++
++impl DisplayOp for OpXMad {
++    fn fmt_op(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
++        write!(f, "xmad")?;
++        if self.psl {
++            write!(f, ".psl")?;
++        }
++        if self.mrg {
++            write!(f, ".mrg")?;
++        }
++        if self.cbcc {
++            write!(f, ".cbcc")?;
++        }
++        let half = |high| if high { ".h1" } else { "" };
++        write!(
++            f,
++            " {}{} {}{} {}",
++            self.srcs[0],
++            half(self.high[0]),
++            self.srcs[1],
++            half(self.high[1]),
++            self.srcs[2]
++        )
++    }
++}
++
+ #[repr(C)]
+ #[derive(SrcsAsSlice, DstsAsSlice)]
+ pub struct OpIMad64 {
+@@ -8131,6 +8171,7 @@
+     IMad(Box<OpIMad>),
+     IMad64(Box<OpIMad64>),
+     IMul(Box<OpIMul>),
++    XMad(Box<OpXMad>),
+     IMnMx(Box<OpIMnMx>),
+     ISetP(Box<OpISetP>),
+     Lea(Box<OpLea>),
+@@ -8305,6 +8346,7 @@
+             | Op::IDp4(_)
+             | Op::IMad64(_)
+             | Op::IMnMx(_)
++            | Op::XMad(_)
+             | Op::ISetP(_)
+             | Op::Lea(_)
+             | Op::LeaX(_)
+@@ -8488,6 +8530,7 @@
+             | Op::IDp4(_)
+             | Op::IMad64(_)
+             | Op::IMnMx(_)
++            | Op::XMad(_)
+             | Op::ISetP(_)
+             | Op::Lea(_)
+             | Op::LeaX(_)
+@@ -9051,6 +9094,7 @@
+             | Op::IMad64(_)
+             | Op::IMul(_)
+             | Op::IMnMx(_)
++            | Op::XMad(_)
+             | Op::ISetP(_)
+             | Op::Lea(_)
+             | Op::LeaX(_)
+--- a/src/nouveau/compiler/nak/opt_instr_sched_common.rs
++++ b/src/nouveau/compiler/nak/opt_instr_sched_common.rs
+@@ -125,6 +125,7 @@
+         | Op::IDp4(_)
+         | Op::IMad64(_)
+         | Op::IMnMx(_)
++        | Op::XMad(_)
+         | Op::ISetP(_)
+         | Op::Lea(_)
+         | Op::LeaX(_)
+--- a/src/nouveau/compiler/nak/sm50.rs
++++ b/src/nouveau/compiler/nak/sm50.rs
+@@ -1403,6 +1403,37 @@
+     }
+ }
+ 
++impl SM50Op for OpXMad {
++    fn legalize(&mut self, b: &mut LegalizeBuilder) {
++        use RegFile::GPR;
++        for src in &mut self.srcs {
++            b.copy_alu_src_if_not_reg(src, GPR, SrcType::ALU);
++        }
++    }
++
++    fn encode(&self, e: &mut SM50Encoder<'_>) {
++        for src in &self.srcs {
++            assert!(src.is_unmodified());
++        }
++
++        e.set_opcode(0x5b00);
++
++        e.set_dst(&self.dst);
++        e.set_reg_src(8..16, &self.srcs[0]);
++        e.set_reg_src(20..28, &self.srcs[1]);
++        e.set_bit(35, self.high[1]);
++        e.set_bit(36, self.psl);
++        e.set_bit(37, self.mrg);
++        e.set_bit(38, false);
++        e.set_reg_src(39..47, &self.srcs[2]);
++        e.set_bit(47, false);
++        e.set_bit(48, false);
++        e.set_bit(49, false);
++        e.set_field(50..53, if self.cbcc { 4_u8 } else { 0_u8 });
++        e.set_bit(53, self.high[0]);
++    }
++}
++
+ impl SM50Op for OpIMul {
+     fn legalize(&mut self, b: &mut LegalizeBuilder) {
+         use RegFile::GPR;
+@@ -3361,6 +3392,7 @@
+             Op::I2I($x) => $y,
+             Op::IMad($x) => $y,
+             Op::IMul($x) => $y,
++            Op::XMad($x) => $y,
+             Op::IMnMx($x) => $y,
+             Op::ISetP($x) => $y,
+             Op::Tex($x) => $y,
