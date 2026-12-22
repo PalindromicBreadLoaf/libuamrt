@@ -31,7 +31,8 @@ bindgen_clang_arguments = ['--target=aarch64-none-elf',
 
 [built-in options]
 prefix = dkp / 'portlibs/switch'
-buildtype = 'minsize'
+buildtype = 'release'
+optimization = '2'
 b_ndebug = 'true'
 c_args = cflags
 cpp_args = cflags
