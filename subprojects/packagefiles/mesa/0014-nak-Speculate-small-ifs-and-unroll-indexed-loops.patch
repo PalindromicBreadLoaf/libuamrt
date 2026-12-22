@@ -1,0 +1,24 @@
+diff --git a/src/compiler/nir/nir_opt_loop_unroll.c b/src/compiler/nir/nir_opt_loop_unroll.c
+--- a/src/compiler/nir/nir_opt_loop_unroll.c
++++ b/src/compiler/nir/nir_opt_loop_unroll.c
+@@ -918,7 +918,7 @@ check_unrolling_restrictions(nir_shader *shader, nir_loop *loop)
+    unsigned trip_count =
+       li->max_trip_count ? li->max_trip_count : li->guessed_trip_count;
+ 
+-   if (li->force_unroll && !li->guessed_trip_count && trip_count <= max_iter)
++   if (li->force_unroll && !li->guessed_trip_count && trip_count <= MAX2(max_iter, 64))
+       return true;
+ 
+    unsigned cost_limit = max_iter * LOOP_UNROLL_LIMIT;
+diff --git a/src/nouveau/compiler/nak_nir.c b/src/nouveau/compiler/nak_nir.c
+--- a/src/nouveau/compiler/nak_nir.c
++++ b/src/nouveau/compiler/nak_nir.c
+@@ -204,7 +204,7 @@ nak_optimize_nir(nir_shader *nir, const struct nak_compiler *nak)
+       LOOP_OPT(nir, nir_opt_cse);
+ 
+       nir_opt_peephole_select_options peephole_select_options = {
+-         .limit = 0,
++         .limit = 16,
+          .discard_ok = true,
+       };
+       LOOP_OPT_NOT_IDEMPOTENT(nir, nir_opt_peephole_select,
