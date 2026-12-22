@@ -1,0 +1,116 @@
+diff --git a/src/nouveau/compiler/nak/api.rs b/src/nouveau/compiler/nak/api.rs
+--- a/src/nouveau/compiler/nak/api.rs
++++ b/src/nouveau/compiler/nak/api.rs
+@@ -536,9 +536,8 @@ fn nak_compile_shader_internal(
+     pass!(s, assign_regs);
+     pass!(s, lower_par_copies);
+     pass!(s, lower_copy_swap);
+-    if nak.sm >= 70 {
+-        pass!(s, opt_jump_thread);
+-    } else {
++    pass!(s, opt_jump_thread);
++    if nak.sm < 70 {
+         pass!(s, opt_crs);
+     }
+ 
+diff --git a/src/nouveau/compiler/nak/from_nir.rs b/src/nouveau/compiler/nak/from_nir.rs
+--- a/src/nouveau/compiler/nak/from_nir.rs
++++ b/src/nouveau/compiler/nak/from_nir.rs
+@@ -4384,7 +4384,7 @@ impl<'a> ShaderFromNir<'a> {
+ 
+         if self.sm.sm() < 70
+             && nb.cf_node.prev().is_none()
+-            && nb.parent().as_loop().is_some()
++            && nb.parent().as_loop().is_some_and(|nl| nl.divergent_continue)
+         {
+             b.push_op(OpPCnt {
+                 target: self.get_block_label(nb),
+@@ -4443,18 +4443,22 @@ impl<'a> ShaderFromNir<'a> {
+         }
+ 
+         if self.sm.sm() < 70 {
+             if let Some(ni) = nb.following_if() {
+-                let fb = ni.following_block();
+-                b.push_op(OpSSy {
+-                    target: self.get_block_label(fb),
+-                });
+-                self.push_crs(fb, SyncType::Sync);
++                if ni.condition.as_def().divergent {
++                    let fb = ni.following_block();
++                    b.push_op(OpSSy {
++                        target: self.get_block_label(fb),
++                    });
++                    self.push_crs(fb, SyncType::Sync);
++                }
+             } else if let Some(nl) = nb.following_loop() {
+-                let fb = nl.following_block();
+-                b.push_op(OpPBk {
+-                    target: self.get_block_label(fb),
+-                });
+-                self.push_crs(fb, SyncType::Brk);
++                if nl.divergent_break {
++                    let fb = nl.following_block();
++                    b.push_op(OpPBk {
++                        target: self.get_block_label(fb),
++                    });
++                    self.push_crs(fb, SyncType::Brk);
++                }
+             }
+         }
+ 
+@@ -4574,7 +4578,7 @@ impl<'a> ShaderFromNir<'a> {
+         self.parse_cf_list(ssa_alloc, phi_map, ni.iter_then_list());
+         self.parse_cf_list(ssa_alloc, phi_map, ni.iter_else_list());
+ 
+-        if self.sm.sm() < 70 {
++        if self.sm.sm() < 70 && ni.condition.as_def().divergent {
+             let next_block = ni.cf_node.next().unwrap().as_block().unwrap();
+             self.pop_crs(next_block, SyncType::Sync);
+         }
+@@ -4589,10 +4593,16 @@ impl<'a> ShaderFromNir<'a> {
+         self.parse_cf_list(ssa_alloc, phi_map, nl.iter_body());
+ 
+         if self.sm.sm() < 70 {
+-            let header = nl.iter_body().next().unwrap().as_block().unwrap();
+-            self.pop_crs(header, SyncType::Cont);
+-            let next_block = nl.cf_node.next().unwrap().as_block().unwrap();
+-            self.pop_crs(next_block, SyncType::Brk);
++            if nl.divergent_continue {
++                let header =
++                    nl.iter_body().next().unwrap().as_block().unwrap();
++                self.pop_crs(header, SyncType::Cont);
++            }
++            if nl.divergent_break {
++                let next_block =
++                    nl.cf_node.next().unwrap().as_block().unwrap();
++                self.pop_crs(next_block, SyncType::Brk);
++            }
+         }
+     }
+ 
+diff --git a/src/nouveau/compiler/nak/opt_jump_thread.rs b/src/nouveau/compiler/nak/opt_jump_thread.rs
+--- a/src/nouveau/compiler/nak/opt_jump_thread.rs
++++ b/src/nouveau/compiler/nak/opt_jump_thread.rs
+@@ -73,7 +73,9 @@ fn jump_thread(func: &mut Function) -> bool {
+         let block_label = func.blocks[i].label;
+         match &func.blocks[i].instrs[..] {
+             [instr] => {
+-                if instr.is_branch_always_taken() {
++                if instr.is_branch_always_taken()
++                    && matches!(instr.op, Op::Bra(_) | Op::Exit(_))
++                {
+                     // Upholds invariant 2 because we updated the branch above
+                     replacements.insert(block_label, clone_branch(&instr.op));
+                 }
+@@ -127,6 +129,11 @@ fn rewrite_cfg(func: &mut Function) {
+                     builder.add_edge(block.label, bra.target);
+                 }
+                 Op::Exit(_) => (),
++                Op::Sync(OpSync { target })
++                | Op::Brk(OpBrk { target })
++                | Op::Cont(OpCont { target }) => {
++                    builder.add_edge(block.label, *target);
++                }
+                 _ => unreachable!(),
+             };
+         }
