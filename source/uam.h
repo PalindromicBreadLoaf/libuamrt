@@ -88,6 +88,9 @@ extern const struct nv_device_info uam_gm20b_device;
 
 void uam_init(void);
 void uam_exit(void);
+#define UAM_FLAG_FAST_IDIV 1 // must match UamrtFlag_FastIntDiv
+#define UAM_FLAG_FAST_COMPILE 2 // must match UamrtFlag_FastCompile
+void uam_set_flags(uint32_t flags);
 
 bool uam_check_abi(struct nir_shader* nir, struct uam_log* log);
 bool uam_lower_descriptors(struct nir_shader* nir);

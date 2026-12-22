@@ -13,11 +13,58 @@
 #include <string.h>
 
 static struct nak_compiler* s_nak;
+static volatile uint32_t s_flags;
+static unsigned s_unroll_limit;
+
+void uam_set_flags(uint32_t flags)
+{
+	s_flags = flags;
+}
+
+static nir_def* fast_div(nir_builder* b, nir_def* num, nir_def* den, bool is_signed)
+{
+	nir_def* fnum = is_signed ? nir_i2f32(b, num) : nir_u2f32(b, num);
+	nir_def* fden = is_signed ? nir_i2f32(b, den) : nir_u2f32(b, den);
+	nir_def* q = nir_fmul(b, fnum, nir_frcp(b, fden));
+	return is_signed ? nir_f2i32(b, q) : nir_f2u32(b, q);
+}
+
+static bool lower_fast_idiv(nir_builder* b, nir_alu_instr* alu, void* data)
+{
+	bool is_signed;
+	switch (alu->op)
+	{
+		case nir_op_udiv: case nir_op_umod: is_signed = false; break;
+		case nir_op_idiv: case nir_op_imod: case nir_op_irem: is_signed = true; break;
+		default: return false;
+	}
+	if (alu->def.bit_size != 32 || nir_src_is_const(alu->src[1].src))
+		return false;
+
+	b->cursor = nir_before_instr(&alu->instr);
+	nir_def* num = nir_ssa_for_alu_src(b, alu, 0);
+	nir_def* den = nir_ssa_for_alu_src(b, alu, 1);
+	nir_def* q = fast_div(b, num, den, is_signed);
+
+	nir_def* res = q;
+	if (alu->op == nir_op_umod || alu->op == nir_op_imod || alu->op == nir_op_irem)
+	{
+		res = nir_isub(b, num, nir_imul(b, q, den));
+		if (alu->op == nir_op_imod)
+		{
+			nir_def* fix = nir_iand(b, nir_ine_imm(b, res, 0), nir_ilt_imm(b, nir_ixor(b, res, den), 0));
+			res = nir_bcsel(b, fix, nir_iadd(b, res, den), res);
+		}
+	}
+	nir_def_replace(&alu->def, res);
+	return true;
+}
 
 void uam_init(void)
 {
 	glsl_type_singleton_init_or_ref();
 	s_nak = nak_compiler_create(&uam_gm20b_device);
+	s_unroll_limit = nak_nir_options(s_nak)->max_unroll_iterations;
 }
 
 void uam_exit(void)
@@ -141,6 +188,9 @@ static bool compile_nir(nir_shader* nir, enum uam_stage stage, bool dump_asm, st
 {
 	if (is_passthrough(nir))
 		add_placeholder_emit(nir);
+
+	if (s_flags & UAM_FLAG_FAST_IDIV)
+		NIR_PASS(_, nir, nir_shader_alu_pass, lower_fast_idiv, nir_metadata_control_flow, NULL);
 
 	nak_preprocess_nir(nir, s_nak);
 
@@ -285,6 +335,9 @@ bool uam_compile_spirv(const uint32_t* words, size_t num_words, enum uam_stage s
 				return false;
 			}
 	}
+
+	((struct nir_shader_compiler_options*)nak_nir_options(s_nak))->max_unroll_iterations =
+		(s_flags & UAM_FLAG_FAST_COMPILE) ? 16 : s_unroll_limit;
 
 	const struct spirv_to_nir_options spirv_opts =
 	{

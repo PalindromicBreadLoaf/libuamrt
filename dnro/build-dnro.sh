@@ -43,7 +43,7 @@ if ${bin}readelf -rW "$out/uamrt.elf" | grep -qE 'TLS(DESC|_TPREL|LE|IE)|TPREL64
 fi
 
 exports="$(${bin}nm -D --defined-only "$out/uamrt.elf" | awk '$2=="T" {print $3}' | sort | tr '\n' ' ')"
-if [ "$exports" != "uamrt_compile_spirv uamrt_exit uamrt_init " ]; then
+if [ "$exports" != "uamrt_compile_spirv uamrt_exit uamrt_init uamrt_set_flags " ]; then
 	echo "error: unexpected exports: $exports" >&2
 	exit 1
 fi

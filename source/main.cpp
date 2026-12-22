@@ -15,6 +15,8 @@ static int usage(const char* prog)
 		"  -a, --asm=<file>   Specifies the file to which output NAK assembly\n"
 		"  -s, --stage=<name> Specifies the pipeline stage of the shader\n"
 		"                     (vert, tess_ctrl, tess_eval, geom, frag, comp)\n"
+		"  -d, --fast-idiv    Lowers non-constant integer division to floats\n"
+		"  -f, --fast-compile Unrolls fewer loops for faster compilation\n"
 		"  -v, --version      Displays version information\n"
 		, prog);
 	return EXIT_FAILURE;
@@ -38,6 +40,8 @@ static bool writeFile(const char* path, const void* data, size_t size)
 
 int main(int argc, char* argv[])
 {
+	bool fastIdiv = false;
+	bool fastCompile = false;
 	const char *inFile = nullptr, *outFile = nullptr, *rawFile = nullptr, *asmFile = nullptr, *stageName = nullptr;
 
 	static struct option long_options[] =
@@ -46,13 +50,15 @@ int main(int argc, char* argv[])
 		{ "raw",     required_argument, NULL, 'r' },
 		{ "asm",     required_argument, NULL, 'a' },
 		{ "stage",   required_argument, NULL, 's' },
+		{ "fast-idiv", no_argument,     NULL, 'd' },
+		{ "fast-compile", no_argument,  NULL, 'f' },
 		{ "help",    no_argument,       NULL, '?' },
 		{ "version", no_argument,       NULL, 'v' },
 		{ NULL, 0, NULL, 0 }
 	};
 
 	int opt, optidx = 0;
-	while ((opt = getopt_long(argc, argv, "o:r:a:s:?v", long_options, &optidx)) != -1)
+	while ((opt = getopt_long(argc, argv, "o:r:a:s:df?v", long_options, &optidx)) != -1)
 	{
 		switch (opt)
 		{
@@ -60,6 +66,8 @@ int main(int argc, char* argv[])
 			case 'r': rawFile = optarg; break;
 			case 'a': asmFile = optarg; break;
 			case 's': stageName = optarg; break;
+			case 'd': fastIdiv = true; break;
+			case 'f': fastCompile = true; break;
 			case '?': usage(argv[0]); return EXIT_SUCCESS;
 			case 'v': printf("%s (Mesa %s NAK). Built on %s %s\n", PACKAGE_STRING, UAMRT_MESA_VERSION, __DATE__, __TIME__); return EXIT_SUCCESS;
 			default:  return usage(argv[0]);
@@ -126,6 +134,7 @@ int main(int argc, char* argv[])
 	}
 
 	uam_init();
+	uam_set_flags((fastIdiv ? UAM_FLAG_FAST_IDIV : 0) | (fastCompile ? UAM_FLAG_FAST_COMPILE : 0));
 
 	uam_program prog;
 	uam_log log = {};

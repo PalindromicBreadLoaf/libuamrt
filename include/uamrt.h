@@ -23,8 +23,19 @@ typedef struct
 	uint32_t value;
 } UamrtSpecConst;
 
+enum
+{
+	// Lowers non-constant 32-bit integer division and modulo to float math.
+	// This is significantly smaller and faster, but isn't perfect for non-<=24 bit operands.
+	UamrtFlag_FastIntDiv = 1 << 0,
+	// Unrolls fewer loops. Compiles several times faster for shaders with long loops but the code can run slower.
+	UamrtFlag_FastCompile = 1 << 1,
+};
+
 bool uamrt_init(void);
 void uamrt_exit(void);
+
+void uamrt_set_flags(uint32_t flags);
 
 // Returns a malloced DKSH image
 void* uamrt_compile_spirv(const uint32_t* words, size_t num_words, UamrtStage stage,

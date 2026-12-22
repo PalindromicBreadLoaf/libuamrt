@@ -6,7 +6,7 @@ If you wish to use libuamrt on regular deko3d, please use commit 4f9e0e80c4352a2
 
 libuamrt only accepts SPIR-V, so GLSL must be converted before being sent to libuamrt.
 
-The library exports three functions: `uamrt_init`, `uamrt_exit`, and `uamrt_compile_spirv`.
+The library exports four functions: `uamrt_init`, `uamrt_exit`, `uamrt_compile_spirv`, and `uamrt_set_flags`.
 
 ## Usage
 
@@ -30,6 +30,10 @@ free(dksh);
 
 uamrt_exit();
 ```
+
+`uamrt_set_flags` allows for you to change how compilation works (usually to trade accuracy/performance/storage in some way).The available options currently are:
+- `UamrtFlag_FastIntDiv`: lowers non-constant 32-bit integer division and modulo to float math. This is about 3.8x faster than not, and produces significantly smaller output, but results can be slightly off. UAM (and NIR in general) does this, so if you didn't notice issue there then this is fine to enable. uamrt takes `-d`/`--fast-idiv` to do the same thing. 
+- `UamrtFlag_FastCompile`: unrolls fewer loops, which cuts compile time by up to 10x (50-100 ms down to 7-25 ms) but makes output code take up to 25% slower. uamrt does the same with `-f`/`--fast-compile` (would not recommend for uamrt).
 
 Link with `-luamrt -lstdc++` before `-ldeko3d -lnx`.
 

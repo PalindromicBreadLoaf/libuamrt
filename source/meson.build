@@ -8,7 +8,7 @@ uam_sources = files(
 )
 
 if runtime
-	uamrt_api = ['uamrt_init', 'uamrt_exit', 'uamrt_compile_spirv']
+	uamrt_api = ['uamrt_init', 'uamrt_exit', 'uamrt_compile_spirv', 'uamrt_set_flags']
 
 	uamrt_link_args = ['-nostdlib', '-r', '-Wl,--force-group-allocation', '-Wl,--gc-sections']
 	foreach sym : uamrt_api

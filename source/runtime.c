@@ -23,6 +23,11 @@ void uamrt_exit(void)
 	pthread_mutex_unlock(&s_lock);
 }
 
+void uamrt_set_flags(uint32_t flags)
+{
+	uam_set_flags(flags);
+}
+
 void* uamrt_compile_spirv(const uint32_t* words, size_t num_words, UamrtStage stage,
 	const char* entrypoint, const UamrtSpecConst* spec, uint32_t num_spec,
 	size_t* out_size, char** out_log)
